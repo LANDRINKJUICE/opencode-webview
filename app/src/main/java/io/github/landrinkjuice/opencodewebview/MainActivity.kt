@@ -140,8 +140,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setupRequired = getSharedPreferences(SHELL_PREFS, MODE_PRIVATE)
-            .getString(KEY_SERVER_PASSWORD, null).isNullOrEmpty()
+        val prefs = getSharedPreferences(SHELL_PREFS, MODE_PRIVATE)
+        // 已经被 Eta 带登录链接打开过的话，后面即使没有存密码也不再拦设置页：
+        // 登录态在 localStorage 里，冷启动直接走根地址即可。
+        setupRequired = prefs.getString(KEY_SERVER_PASSWORD, null).isNullOrEmpty() &&
+            !prefs.getBoolean(KEY_PAIRED, false)
+        incomingUrl(intent)?.let { url ->
+            initialUrl = url
+            setupRequired = false
+            prefs.edit().putBoolean(KEY_PAIRED, true).apply()
+        }
         enableEdgeToEdge()
         setContent {
             // 壳子自身的配色只用来填系统栏与加载/错误页，真正的界面在 WebView 里。
@@ -219,6 +227,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val url = incomingUrl(intent) ?: return
+        getSharedPreferences(SHELL_PREFS, MODE_PRIVATE).edit().putBoolean(KEY_PAIRED, true).apply()
+        setupRequired = false
+        initialUrl = url
+        loadState = LoadState.Loading
+        progress = 0f
+        webView?.loadUrl(url)
+    }
+
+    override fun onPause() {
+        // Cookie 异步落盘；不 flush 冷启动可能丢登录态。
+        CookieManager.getInstance().flush()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         // WebView 必须显式销毁，否则它会一直持有 Activity 并漏掉整个页面树。
         webView?.let { view ->
@@ -227,6 +253,14 @@ class MainActivity : ComponentActivity() {
         }
         webView = null
         super.onDestroy()
+    }
+
+    /** 从 Intent 里取 Eta 传来的登录链接；没有就返回 null。 */
+    private fun incomingUrl(intent: Intent?): String? {
+        val extra = intent?.getStringExtra(EXTRA_URL)
+        if (!extra.isNullOrBlank()) return extra
+        val data = intent?.dataString
+        return data?.takeIf { it.startsWith("http://127.0.0.1") || it.startsWith("http://localhost") }
     }
 
     @Composable
@@ -598,6 +632,11 @@ class MainActivity : ComponentActivity() {
         /** 壳子自己的 SharedPreferences：只存首次输入的 Opencode 登录密码。 */
         private const val SHELL_PREFS = "opencode_shell"
         private const val KEY_SERVER_PASSWORD = "server_password"
+        /** Eta 传登录链接打开过；没有密码也不拦设置页。 */
+        private const val KEY_PAIRED = "paired"
+
+        /** Eta 传登录链接用的 extra 名；三个壳保持一致。 */
+        private const val EXTRA_URL = "url"
 
         /** 取页面实际背景色（可能是 rgba()，也可能是 rgb()）。 */
         private const val READ_BG_JS = """
