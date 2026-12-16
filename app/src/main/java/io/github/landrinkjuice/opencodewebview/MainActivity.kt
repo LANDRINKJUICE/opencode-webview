@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
@@ -89,13 +88,22 @@ class MainActivity : ComponentActivity() {
     private var initialUrl by mutableStateOf(PANEL_URL)
 
     /**
-     * 页面当前是不是深色主题。
+     * 页面实际的背景色（ARGB）。
      *
-     * Opencode 的主题跟着 prefers-color-scheme 走，
-     * 壳子的系统栏与底色必须跟着它走，否则就会出现「深色页面 + 白色状态栏」。
-     * 页面把主题写在 `body[data-ds-dark-theme]` 上，这里读它。
+     * 不能用 prefers-color-scheme 猜：Opencode 的界面是它自己的深色底，
+     * 跟系统深浅无关。猜错就会在系统栏与页面之间留一条白边。
+     * 这里直接问页面 body 的 computed background-color，壳子拿它填底色。
      */
-    private var pageDark by mutableStateOf(true)
+    private var pageBackground by mutableStateOf(0xFF131010.toInt())
+
+    /** 页面背景是深色吗——决定系统栏图标用亮还是暗。 */
+    private val pageDark: Boolean
+        get() {
+            val r = (pageBackground shr 16) and 0xFF
+            val g = (pageBackground shr 8) and 0xFF
+            val b = pageBackground and 0xFF
+            return (r * 299 + g * 587 + b * 114) / 1000 < 128
+        }
 
     /** WebView 的文件选择回调：`<input type="file">` 会走到这里。 */
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -129,9 +137,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 构造期读 resources 不可靠（Activity 尚未 attach）；到 onCreate 再取系统夜间模式兜底。
-        pageDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
         setupRequired = getSharedPreferences(SHELL_PREFS, MODE_PRIVATE)
             .getString(KEY_SERVER_PASSWORD, null).isNullOrEmpty()
         enableEdgeToEdge()
@@ -141,12 +146,15 @@ class MainActivity : ComponentActivity() {
                 colorScheme = if (pageDark) darkColorScheme() else lightColorScheme(),
             ) {
                 val scope = rememberCoroutineScope()
-                LaunchedEffect(pageDark) {
-                    // 系统栏图标颜色跟着页面主题走，避免深色页面配深色图标。
+                LaunchedEffect(pageBackground) {
+                    // 系统栏图标颜色跟着页面背景亮度走；底色直接用页面的颜色，
+                    // 这样状态栏/导航栏与页面之间没有白边。
                     WindowCompat.getInsetsController(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !pageDark
                         isAppearanceLightNavigationBars = !pageDark
                     }
+                    window.statusBarColor = pageBackground
+                    window.navigationBarColor = pageBackground
                 }
                 if (setupRequired) {
                     SetupScreen(
@@ -169,7 +177,7 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     Scaffold(
-                        containerColor = MaterialTheme.colorScheme.background,
+                        containerColor = androidx.compose.ui.graphics.Color(pageBackground),
                     ) { padding ->
                         Box(
                             modifier = Modifier
@@ -187,7 +195,7 @@ class MainActivity : ComponentActivity() {
                                     // 配对链接用过即废：一旦页面加载完就换回根地址供重试/刷新用。
                                     if (state == LoadState.Ready) initialUrl = PANEL_URL
                                 },
-                                onThemeChange = { pageDark = it },
+                                onBackgroundChange = { pageBackground = it },
                             )
                             when (val state = loadState) {
                                 LoadState.Loading -> LoadingBar(progress)
@@ -223,12 +231,12 @@ class MainActivity : ComponentActivity() {
         onCreated: (WebView) -> Unit,
         onProgress: (Float) -> Unit,
         onStateChange: (LoadState) -> Unit,
-        onThemeChange: (Boolean) -> Unit,
+        onBackgroundChange: (Int) -> Unit,
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
-                createWebView(context, onProgress, onStateChange, onThemeChange).also(onCreated)
+                createWebView(context, onProgress, onStateChange, onBackgroundChange).also(onCreated)
             },
         )
     }
@@ -238,7 +246,7 @@ class MainActivity : ComponentActivity() {
         context: Context,
         onProgress: (Float) -> Unit,
         onStateChange: (LoadState) -> Unit,
-        onThemeChange: (Boolean) -> Unit,
+        onBackgroundChange: (Int) -> Unit,
     ): WebView = WebView(context).apply {
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -287,12 +295,11 @@ class MainActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 onProgress(1f)
                 onStateChange(LoadState.Ready)
-                // 页面自己决定主题；读 body 上的标记并持续观察它变化。
-                view.evaluateJavascript(READ_THEME_JS) { value ->
-                    // evaluateJavascript 的字符串结果会带 JSON 引号（"true"），要脱掉再比。
-                    onThemeChange(value?.trim('"') == "true")
+                // 读页面 body 的实际背景色，并持续观察它的变化。
+                view.evaluateJavascript(READ_BG_JS) { value ->
+                    parseArgb(value)?.let(onBackgroundChange)
                 }
-                view.evaluateJavascript(OBSERVE_THEME_JS, null)
+                view.evaluateJavascript(OBSERVE_BG_JS, null)
             }
 
             override fun onReceivedError(
@@ -363,11 +370,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            /** 页面主题变化时通过 console 记号通知壳子（不引 JS 桥）。 */
+            /** 页面背景变化时通过 console 记号通知壳子（不引 JS 桥）。 */
             override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
                 val text = message.message()
-                if (text.startsWith(THEME_MARKER)) {
-                    onThemeChange(text.removePrefix(THEME_MARKER) == "dark")
+                if (text.startsWith(BG_MARKER)) {
+                    parseArgb(text.removePrefix(BG_MARKER))?.let(onBackgroundChange)
                 }
                 return false
             }
@@ -395,6 +402,36 @@ class MainActivity : ComponentActivity() {
         if (intent.resolveActivity(context.packageManager) == null) return null
         pendingCameraUri = uri
         return intent
+    }
+
+    /**
+     * 把 CSS 颜色解析成 ARGB。
+     *
+     * 只认 rgb()/rgba()/#hex；`transparent`、`rgba(0,0,0,0)` 这类全透明视为无效，
+     * 因为那说明 body 没画底色，真实底色在更外层，用它会得到一片透明。
+     */
+    private fun parseArgb(raw: String?): Int? {
+        if (raw.isNullOrBlank()) return null
+        val text = raw.trim()
+        if (text == "transparent") return null
+        Regex("""rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?\s*\)""")
+            .find(text)?.let { m ->
+                val a = m.groupValues[4].takeIf { it.isNotEmpty() }?.toFloatOrNull() ?: 1f
+                if (a == 0f) return null
+                val r = m.groupValues[1].toInt()
+                val g = m.groupValues[2].toInt()
+                val b = m.groupValues[3].toInt()
+                return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        if (text.startsWith("#")) {
+            val hex = text.removePrefix("#")
+            return when (hex.length) {
+                6 -> (0xFF000000 or hex.toLong(16)).toInt()
+                8 -> hex.toLong(16).toInt()
+                else -> null
+            }
+        }
+        return null
     }
 
     private fun isPanelUrl(uri: Uri): Boolean {
@@ -553,23 +590,29 @@ class MainActivity : ComponentActivity() {
         private const val SHELL_PREFS = "opencode_shell"
         private const val KEY_SERVER_PASSWORD = "server_password"
 
-        /** Opencode 的界面跟 prefers-color-scheme 走，直接问 matchMedia。 */
-        private const val READ_THEME_JS =
-            "(function(){return window.matchMedia('(prefers-color-scheme: dark)').matches})()"
-
-        /** 系统主题变化时通过 console 记号告诉壳子。 */
-        private const val OBSERVE_THEME_JS = """
+        /** 取页面实际背景色（可能是 rgba()，也可能是 rgb()）。 */
+        private const val READ_BG_JS = """
             (function(){
-              if (window.__opencodeShellThemeHooked) return;
-              window.__opencodeShellThemeHooked = true;
-              var mq = window.matchMedia('(prefers-color-scheme: dark)');
-              var report = function(){ console.log('OPENCODE_THEME:' + (mq.matches ? 'dark' : 'light')); };
+              var el = document.body || document.documentElement;
+              return getComputedStyle(el).backgroundColor || '';
+            })()
+        """
+
+        /** 背景色变化时通过 console 记号告诉壳子，省掉轮询。 */
+        private const val OBSERVE_BG_JS = """
+            (function(){
+              if (window.__opencodeShellBgHooked) return;
+              window.__opencodeShellBgHooked = true;
+              var report = function(){
+                var el = document.body || document.documentElement;
+                console.log('OPENCODE_BG:' + (getComputedStyle(el).backgroundColor || ''));
+              };
               report();
-              mq.addEventListener('change', report);
+              new MutationObserver(report).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
             })();
         """
 
-        private const val THEME_MARKER = "OPENCODE_THEME:"
+        private const val BG_MARKER = "OPENCODE_BG:"
     }
 }
 
