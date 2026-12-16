@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Opencode</string>
+    <string name="error_title">Can\'t reach Opencode</string>
+    <string name="error_hint">Start Opencode from Eta\'s Linux tools first (address %1$s). This shell only displays the panel; it never starts or stops it.</string>
+    <string name="retry">Retry</string>
+</resources>
