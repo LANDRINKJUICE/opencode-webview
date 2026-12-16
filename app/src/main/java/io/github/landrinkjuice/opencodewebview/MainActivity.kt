@@ -31,8 +31,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -186,7 +186,13 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .background(androidx.compose.ui.graphics.Color(pageBackground)),
                     ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                // 全屏会让页面内容钻到状态栏下面、顶部按钮点不到；
+                                // 这里把系统栏内缩加回来，外层同色背景保证看不出接缝。
+                                .windowInsetsPadding(WindowInsets.systemBars),
+                        ) {
                             OpencodeWebView(
                                 onCreated = { created ->
                                     webView = created
@@ -452,10 +458,7 @@ class MainActivity : ComponentActivity() {
     private fun BoxScope.LoadingBar(progress: Float) {
         AnimatedVisibility(
             visible = progress in 0.01f..0.99f,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                // 全屏铺开时进度条会被状态栏压住，这里补回系统栏内缩。
-                .windowInsetsPadding(WindowInsets.statusBars),
+            modifier = Modifier.align(Alignment.TopCenter),
         ) {
             LinearProgressIndicator(
                 progress = { progress },
