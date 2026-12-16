@@ -24,12 +24,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -38,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -147,14 +150,14 @@ class MainActivity : ComponentActivity() {
             ) {
                 val scope = rememberCoroutineScope()
                 LaunchedEffect(pageBackground) {
-                    // 系统栏图标颜色跟着页面背景亮度走；底色直接用页面的颜色，
-                    // 这样状态栏/导航栏与页面之间没有白边。
+                    // 只调系统栏图标的明暗；**不设** statusBarColor / navigationBarColor。
+                    // targetSdk 35 起系统强制 edge-to-edge，那两个属性会被忽略；
+                    // 真正让页面铺满的是「不给 WebView 加 insets padding」，让页面自己的底色
+                    // 延伸到状态栏与导航栏后面。
                     WindowCompat.getInsetsController(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !pageDark
                         isAppearanceLightNavigationBars = !pageDark
                     }
-                    window.statusBarColor = pageBackground
-                    window.navigationBarColor = pageBackground
                 }
                 if (setupRequired) {
                     SetupScreen(
@@ -176,14 +179,14 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 } else {
-                    Scaffold(
-                        containerColor = androidx.compose.ui.graphics.Color(pageBackground),
-                    ) { padding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(padding),
-                        ) {
+                    // 不用 Scaffold：它会按系统栏 insets 内缩内容，页面就会「边缘没显示全」。
+                    // 直接全屏铺开，insets 交给页面自己处理（它本来就是为浏览器全屏写的）。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(androidx.compose.ui.graphics.Color(pageBackground)),
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             OpencodeWebView(
                                 onCreated = { created ->
                                     webView = created
@@ -447,7 +450,13 @@ class MainActivity : ComponentActivity() {
      */
     @Composable
     private fun BoxScope.LoadingBar(progress: Float) {
-        AnimatedVisibility(visible = progress in 0.01f..0.99f, modifier = Modifier.align(Alignment.TopCenter)) {
+        AnimatedVisibility(
+            visible = progress in 0.01f..0.99f,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                // 全屏铺开时进度条会被状态栏压住，这里补回系统栏内缩。
+                .windowInsetsPadding(WindowInsets.statusBars),
+        ) {
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxWidth(),
