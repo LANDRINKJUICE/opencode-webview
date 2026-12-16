@@ -46,7 +46,7 @@ Eta（启停 Opencode）                    这个 App
 ## 已知边界
 
 - **文件选择**：`onShowFileChooser` 已实现，含相机（ACTION_IMAGE_CAPTURE + FileProvider）。
-- **主题**：Opencode 的界面跟 `prefers-color-scheme` 走，壳子读它切换系统栏图标与底色。
+- **主题**：壳子读页面 body 的 computed background-color，按亮度切换系统栏图标明暗。
 - **明文 HTTP 只对回环放开**。
 - **cookie 与 localStorage 持久化**：登录态存在这里，必须持久化。
 - **外部链接交给系统浏览器**。
