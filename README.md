@@ -12,10 +12,9 @@ Eta（启停 Opencode）                    这个 App
 ```
 
 - **启停全在 Eta**：壳子不管理进程。Opencode 没在跑时它会显示「连不上」，并提示先去 Eta 启动。
-- **第一次要输一次密码**：Opencode 的 Web UI 有登录页，要它的服务密码
-  （Eta「Linux 工具环境 → Opencode → 复制密码」）。壳子用这个密码走 Opencode 官方的
-  pairing 通道（`POST /api/pair` → `/auth/connect/<code>`）换 400 天的 session token，
-  存进 WebView 的 localStorage——之后不用再输。（Opencode 没有 dsh 那种回环免 token 插件。）
+- **登录靠 Eta 传链接**：Eta 用固定的服务密码走 Opencode 官方 pairing
+  （`POST /api/pair` → `/auth/connect/<code>`），把链接通过 `Intent` extra `url` 交给本壳；
+  打开即换到 400 天 session，不用手输密码。手动输密码只作为兜底保留。
 - **页面不改动**：WebView 加载的就是 Opencode 自己的前端，UI 与浏览器里完全一致。
 
 ## 端口约定
