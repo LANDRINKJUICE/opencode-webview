@@ -44,6 +44,6 @@ jobs:
       - name: 上传 APK
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-webview-apk
+          name: opencode-webview-apk
           path: out/*.apk
           if-no-files-found: error
